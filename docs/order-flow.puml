@@ -1,0 +1,48 @@
+@startuml order-flow
+skinparam defaultFontName "Segoe UI"
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+
+title Оформление и оплата заказа
+
+legend top right
+  Сплошная линия, закрашенный наконечник — синхронный вызов (REST)
+  Пунктир — ответ на синхронный вызов
+  Сплошная линия, открытый наконечник — асинхронное событие через Kafka
+endlegend
+
+actor "Покупатель" as buyer
+participant "API Gateway" as gw
+participant "Order Service" as order
+participant "Catalog Service" as catalog
+participant "Payment Service" as payment
+participant "Платёжный\nпровайдер" as psp
+queue "Kafka" as kafka
+participant "Notification\nService" as notif
+participant "Feed Service" as feed
+
+buyer -> gw : POST /orders (из корзины)
+gw -> order : POST /orders
+order -> catalog : POST /reservations\n(актуальные цены, резерв остатков, TTL)
+catalog --> order : 200 OK, цены зафиксированы
+order -> order : заказ AWAITING_PAYMENT\n+ запись в outbox (одна транзакция)
+order -> payment : POST /payments {order_id, amount}
+payment -> psp : создать платёж
+psp --> payment : confirmation_url
+payment --> order : payment_id, confirmation_url
+order --> gw : 201 Created
+gw --> buyer : ссылка на оплату
+order ->> kafka : OrderCreated
+kafka ->> notif : OrderCreated → «Заказ оформлен»
+
+buyer -> psp : оплачивает картой (на стороне провайдера)
+psp -> payment : webhook: платёж успешен
+payment -> payment : проводки в леджере
+payment ->> kafka : PaymentSucceeded
+kafka ->> order : PaymentSucceeded → статус PAID
+order ->> kafka : OrderStatusChanged(PAID)
+kafka ->> catalog : резерв → списание остатка
+kafka ->> notif : «Заказ оплачен»
+kafka ->> feed : покупка → профиль интересов, популярность
+
+@enduml

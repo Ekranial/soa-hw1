@@ -1,0 +1,89 @@
+@startuml c4-container
+!include <C4/C4_Container>
+
+LAYOUT_TOP_DOWN()
+SHOW_PERSON_OUTLINE()
+skinparam defaultFontName "Segoe UI"
+skinparam wrapWidth 220
+skinparam maxMessageSize 180
+
+title Маркетплейс — C4 Level 2: Container diagram
+
+Person(buyer, "Покупатель", "Просматривает персональную ленту, оформляет и оплачивает заказы")
+Person(seller, "Продавец", "Размещает товары, управляет остатками, обрабатывает заказы")
+
+System_Boundary(mp, "Маркетплейс") {
+    Container(buyer_app, "Приложение покупателя", "React SPA / iOS / Android", "Лента, карточки товаров, корзина, оформление заказа, история заказов")
+    Container(seller_portal, "Кабинет продавца", "React SPA", "Управление каталогом, остатками и заказами, баланс и выплаты")
+
+    Container(gateway, "API Gateway", "Nginx / Kong", "Единая точка входа: маршрутизация, проверка JWT, rate limiting, TLS")
+
+    Container(user_svc, "User Service", "Python, FastAPI", "Регистрация, аутентификация (JWT), роли, профили покупателей и продавцов")
+    ContainerDb(user_db, "User DB", "PostgreSQL", "Учётные записи, хеши паролей, роли, профили, адреса, реквизиты продавцов")
+
+    Container(catalog_svc, "Catalog Service", "Python, FastAPI", "Товары, категории, атрибуты, цены, остатки и их резервирование")
+    ContainerDb(catalog_db, "Catalog DB", "PostgreSQL", "Категории, товары, цены, остатки, резервы")
+    ContainerDb(media, "Media Storage", "S3-совместимое (MinIO)", "Изображения товаров")
+
+    Container(feed_svc, "Feed Service", "Python, FastAPI", "Персонализированная лента: профиль интересов, ранжирование, приём поведенческих событий")
+    ContainerDb(feed_index, "Feed Index", "OpenSearch", "Денормализованные карточки товаров (read model), счётчики популярности")
+    ContainerDb(feed_cache, "Feed Profiles & Cache", "Redis", "Профили интересов пользователей, кеш готовых лент")
+
+    Container(order_svc, "Order Service", "Python, FastAPI", "Корзина, оформление заказа, жизненный цикл и статусы заказа")
+    ContainerDb(order_db, "Order DB", "PostgreSQL", "Корзины, заказы, позиции (снимок цены), история статусов, outbox")
+
+    Container(payment_svc, "Payment Service", "Python, FastAPI", "Платежи, возвраты, комиссия маркетплейса, леджер, выплаты продавцам")
+    ContainerDb(payment_db, "Payment DB", "PostgreSQL", "Платежи, возвраты, проводки леджера, балансы и выплаты продавцов")
+
+    Container(notif_svc, "Notification Service", "Python, FastAPI", "Формирование и отправка уведомлений о статусах заказов и платежей")
+    ContainerDb(notif_db, "Notification DB", "PostgreSQL", "Шаблоны, журнал отправок, статусы доставки")
+
+    ContainerQueue(broker, "Message Broker", "Apache Kafka", "Доменные события: user.*, catalog.*, order.*, payment.*, activity.*")
+}
+
+System_Ext(psp, "Платёжный провайдер", "ЮKassa / CloudPayments: приём карт, возвраты, выплаты")
+System_Ext(senders, "Провайдеры доставки уведомлений", "SMTP, SMS-шлюз, FCM / APNs")
+
+' --- Пользователи и клиенты ---
+Rel(buyer, buyer_app, "Использует", "HTTPS")
+Rel(seller, seller_portal, "Использует", "HTTPS")
+Rel(buyer_app, gateway, "API-запросы", "HTTPS, JSON")
+Rel(seller_portal, gateway, "API-запросы", "HTTPS, JSON")
+
+' --- Синхронные вызовы через gateway ---
+Rel(gateway, user_svc, "Регистрация, вход, профили", "REST, sync")
+Rel(gateway, catalog_svc, "Карточки товаров, CRUD товаров продавца", "REST, sync")
+Rel(gateway, feed_svc, "Лента, поведенческие события", "REST, sync")
+Rel(gateway, order_svc, "Корзина, заказы, смена статусов", "REST, sync")
+Rel(gateway, payment_svc, "Статус оплаты, баланс и выплаты продавца", "REST, sync")
+
+' --- Синхронные межсервисные вызовы ---
+Rel(order_svc, catalog_svc, "Актуальные цены, резерв остатков", "REST, sync")
+Rel(order_svc, payment_svc, "Создать платёж по заказу", "REST, sync")
+Rel(notif_svc, user_svc, "Контакты получателя", "REST, sync")
+
+' --- Владение данными: у каждого сервиса своё хранилище ---
+Rel(user_svc, user_db, "Читает / пишет", "SQL")
+Rel(catalog_svc, catalog_db, "Читает / пишет", "SQL")
+Rel(catalog_svc, media, "Хранит изображения", "S3 API")
+Rel(feed_svc, feed_index, "Индексирует, ищет и ранжирует", "HTTP")
+Rel(feed_svc, feed_cache, "Профили интересов, кеш лент", "RESP")
+Rel(order_svc, order_db, "Читает / пишет", "SQL")
+Rel(payment_svc, payment_db, "Читает / пишет", "SQL")
+Rel(notif_svc, notif_db, "Читает / пишет", "SQL")
+
+' --- Асинхронное взаимодействие через брокер ---
+Rel(user_svc, broker, "Публикует user.*", "async")
+Rel(catalog_svc, broker, "Публикует catalog.*; подписан на order.*, user.*", "async")
+Rel(order_svc, broker, "Публикует order.*; подписан на payment.*", "async")
+Rel(payment_svc, broker, "Публикует payment.*; подписан на order.*", "async")
+Rel(feed_svc, broker, "Публикует activity.*; подписан на catalog.*, order.*, activity.*", "async")
+Rel(notif_svc, broker, "Подписан на user.*, order.*, payment.*", "async")
+
+' --- Внешние системы ---
+Rel(payment_svc, psp, "Создание платежей, возвраты, выплаты", "HTTPS")
+Rel(psp, payment_svc, "Webhook о результате оплаты", "HTTPS")
+Rel(notif_svc, senders, "Отправка email / SMS / push", "SMTP, HTTPS")
+
+SHOW_LEGEND()
+@enduml

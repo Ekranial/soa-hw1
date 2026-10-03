@@ -1,0 +1,30 @@
+@startuml c4-context
+!include <C4/C4_Context>
+
+LAYOUT_TOP_DOWN()
+SHOW_PERSON_OUTLINE()
+skinparam defaultFontName "Segoe UI"
+
+title Маркетплейс — C4 Level 1: System Context
+
+Person(buyer, "Покупатель", "Просматривает персональную ленту, оформляет и оплачивает заказы")
+Person(seller, "Продавец", "Размещает товары, обрабатывает заказы, получает выплаты")
+
+System(mp, "Маркетплейс", "Персональная лента, каталог, заказы, платежи, уведомления")
+
+System_Ext(psp, "Платёжный провайдер", "ЮKassa / CloudPayments: приём карт, возвраты, выплаты продавцам")
+System_Ext(senders, "Провайдеры доставки уведомлений", "SMTP, SMS-шлюз, FCM / APNs")
+
+Lay_R(buyer, seller)
+Lay_R(psp, senders)
+
+Rel(buyer, mp, "Смотрит ленту, покупает", "HTTPS")
+Rel(seller, mp, "Управляет товарами и заказами", "HTTPS")
+Rel(mp, psp, "Платежи, возвраты, выплаты", "HTTPS")
+Rel(psp, mp, "Webhook о результате оплаты", "HTTPS")
+Rel(mp, senders, "Отправляет уведомления", "SMTP, HTTPS")
+Rel(senders, buyer, "Email / SMS / push")
+Rel(senders, seller, "Email / SMS / push")
+
+SHOW_LEGEND()
+@enduml
